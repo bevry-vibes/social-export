@@ -210,13 +210,31 @@ pub fn contentFingerprint(a: std.mem.Allocator, io: std.Io, path: []const u8, is
     return try a.dupe(u8, &std.fmt.bytesToHex(digest, .lower));
 }
 
+fn copyFileFast(a: std.mem.Allocator, io: std.Io, src: []const u8, dst: []const u8) !void {
+    try ensureParent(io, dst);
+    var s = try std.Io.Dir.cwd().openFile(io, src, .{});
+    defer s.close(io);
+    var d = std.Io.Dir.cwd().createFile(io, dst, .{ .truncate = true, .exclusive = true }) catch |err| return err;
+    defer d.close(io);
+    const buf = try a.alloc(u8, 4 * 1024 * 1024);
+    defer a.free(buf);
+    var off: u64 = 0;
+    while (true) {
+        const n = try s.readPositionalAll(io, buf, off);
+        if (n == 0) break;
+        try d.writeStreamingAll(io, buf[0..n]);
+        off += n;
+        if (n < buf.len) break;
+    }
+}
+
 fn copyTree(a: std.mem.Allocator, io: std.Io, src: []const u8, dst: []const u8) !void {
     try ensureDir(io, dst);
     const entries = try listFiles(a, io, src, false);
     for (entries) |e| {
         const target = try std.fs.path.join(a, &.{ dst, e.rel });
         try ensureParent(io, target);
-        try std.Io.Dir.copyFileAbsolute(e.abs, target, io, .{ .make_path = true, .replace = false });
+        try copyFileFast(a, io, e.abs, target);
     }
 }
 
@@ -243,7 +261,10 @@ pub fn relocate(a: std.mem.Allocator, io: std.Io, src_raw: []const u8, dst_raw: 
             if (kind == .dir) {
                 try copyTree(a, io, src, dst);
             } else if (kind == .file) {
-                try std.Io.Dir.copyFileAbsolute(src, dst, io, .{ .make_path = true, .replace = false });
+                copyFileFast(a, io, src, dst) catch |cerr| {
+                    deletePath(a, io, dst) catch {};
+                    return cerr;
+                };
             } else return error.UnsupportedFileKind;
             return false;
         },
