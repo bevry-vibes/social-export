@@ -20,6 +20,29 @@ pub const OwnedMember = struct {
 };
 
 /// List every member of a zip file without extracting its data.
+fn extractRelaxed(entry: anytype, stream: *std.Io.File.Reader, w: *std.Io.Writer) !void {
+    switch (entry.compression_method) {
+        .store, .deflate => {},
+        else => return error.UnsupportedCompressionMethod,
+    }
+    try stream.seekTo(entry.file_offset);
+    var local_header: [30]u8 = undefined;
+    try stream.interface.readSliceAll(&local_header);
+    const fnlen = std.mem.readInt(u16, local_header[26..28], .little);
+    const extralen = std.mem.readInt(u16, local_header[28..30], .little);
+    const data_offset: u64 = entry.file_offset + 30 + @as(u64, fnlen) + @as(u64, extralen);
+    try stream.seekTo(data_offset);
+    switch (entry.compression_method) {
+        .store => stream.interface.streamExact64(w, entry.uncompressed_size) catch return error.ZipReadFailed,
+        .deflate => {
+            var flate_buffer: [std.compress.flate.max_window_len]u8 = undefined;
+            var decompress = std.compress.flate.Decompress.init(&stream.interface, .raw, &flate_buffer);
+            decompress.reader.streamExact64(w, entry.uncompressed_size) catch return error.ZipReadFailed;
+        },
+        else => return error.UnsupportedCompressionMethod,
+    }
+}
+
 pub fn list(a: std.mem.Allocator, io: std.Io, zip_path: []const u8, max_entries: usize) ![]Member {
     var file = try std.Io.Dir.cwd().openFile(io, zip_path, .{});
     defer file.close(io);
@@ -71,7 +94,7 @@ pub fn readMatching(
         if (entry.uncompressed_size > max_member_size) continue;
         var allocating = std.Io.Writer.Allocating.init(a);
         defer allocating.deinit();
-        entry.extractTo(&reader, &allocating.writer) catch continue;
+        extractRelaxed(entry, &reader, &allocating.writer) catch continue;
         const bytes = allocating.toOwnedSlice() catch continue;
         try out.append(a, .{ .name = try a.dupe(u8, name), .data = bytes });
     }
