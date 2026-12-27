@@ -1,0 +1,8 @@
+.{
+    .name = .social_export,
+    .version = "2026.12.28-1",
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{},
+    .paths = .{""},
+    .fingerprint = 0x5cc7744835fc0fab,
+}

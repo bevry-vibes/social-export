@@ -1,0 +1,94 @@
+name: build
+
+on:
+  push:
+    # Calver tags match `<year>.<month>.<day>-<revision>` (e.g. `2026.12.3-1`).
+    tags: ['*.*.*-*']
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  test:
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            command: ./scripts/zig build test
+          - os: macos-latest
+            command: ./scripts/zig build test
+          - os: windows-latest
+            command: pwsh -NoProfile -File scripts/zig.ps1 build test
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: unit tests (pinned Zig)
+        shell: bash
+        run: ${{ matrix.command }}
+
+  dist:
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: cross-compile all targets (pinned Zig)
+        run: ./scripts/zig build dist --prefix .
+      - name: smoke test (linux x86_64)
+        run: |
+          chmod +x bin/social-export-linux-x86_64
+          ./bin/social-export-linux-x86_64 --help >/dev/null
+          ./bin/social-export-linux-x86_64 import --help >/dev/null
+          ./bin/social-export-linux-x86_64 --version
+      - name: release checksums
+        run: |
+          cd bin
+          find . -maxdepth 1 -type f ! -name checksums.txt -printf '%f\n' | LC_ALL=C sort | while IFS= read -r file; do sha256sum --text "$file"; done > checksums.txt
+          sha256sum -c checksums.txt
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: step-security/setup-zig@v2
+      - name: verify the pinned Zig
+        run: test "$(zig version)" = "$(sed -n 's/.*minimum_zig_version = "\([^"]*\)".*/\1/p' build.zig.zon)"
+      - name: unit tests
+        run: zig build test
+      - name: cross-compile all targets
+        run: zig build dist --prefix .
+      - name: smoke test (linux x86_64)
+        run: |
+          chmod +x bin/social-export-linux-x86_64
+          ./bin/social-export-linux-x86_64 --help >/dev/null
+          ./bin/social-export-linux-x86_64 import --help >/dev/null
+          ./bin/social-export-linux-x86_64 --version
+      - name: release checksums
+        run: |
+          cd bin
+          find . -maxdepth 1 -type f ! -name checksums.txt -printf '%f\n' | LC_ALL=C sort | while IFS= read -r file; do sha256sum --text "$file"; done > checksums.txt
+          sha256sum -c checksums.txt
+      - name: the release notes come from the tag
+        run: |
+          git fetch --force --depth=1 origin "+refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          notes="$(git cat-file tag "$GITHUB_REF_NAME" | sed '1,/^$/d' | sed '/^-----BEGIN [A-Z ]*SIGNATURE-----$/,$d')"
+          if [ "$(printf '%s' "$notes" | wc -c)" -lt 200 ] || ! printf '%s' "$notes" | grep -q "What's changed since"; then
+            echo "the tag carries no release notes — nothing was published, so re-cut the tag with them and push again:" >&2
+            echo "  git tag -d \"$GITHUB_REF_NAME\" && git push origin :refs/tags/\"$GITHUB_REF_NAME\"" >&2
+            echo "  git tag -a \"$GITHUB_REF_NAME\" --cleanup=verbatim -F .release-notes-<version>.md && git push origin \"$GITHUB_REF_NAME\"" >&2
+            exit 1
+          fi
+          printf '%s\n' "$notes" > "$RUNNER_TEMP/release-notes.md"
+      - name: publish tagged release as latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" bin/* \
+            --title "$GITHUB_REF_NAME" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" \
+            --latest
