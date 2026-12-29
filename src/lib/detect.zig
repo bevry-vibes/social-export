@@ -27,6 +27,7 @@ pub const Platform = enum {
     piktochart,
     wire,
     browser,
+    github,
 
     pub fn name(self: Platform) []const u8 {
         return switch (self) {

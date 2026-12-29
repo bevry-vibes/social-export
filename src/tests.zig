@@ -13,4 +13,5 @@ test {
     _ = @import("lib/detect.zig");
     _ = @import("lib/export.zig");
     _ = @import("lib/browser.zig");
+    _ = @import("lib/github.zig");
 }

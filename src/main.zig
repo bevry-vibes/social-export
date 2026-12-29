@@ -11,6 +11,7 @@ const build_options = @import("build_options");
 const browser_mod = @import("lib/browser.zig");
 const detect = @import("lib/detect.zig");
 const export_mod = @import("lib/export.zig");
+const github_mod = @import("lib/github.zig");
 const help = @import("lib/help.zig");
 const import_mod = @import("lib/import.zig");
 const platform_mod = @import("lib/platform.zig");
@@ -101,7 +102,7 @@ fn mainInner(init: std.process.Init) !u8 {
     }
     const argv = action_args.items;
     if (argv.len == 0) {
-        writeOut(io, try help.withError(a, "missing action: use `import`, `export`, `verify`, `list`, or `browser`"));
+        writeOut(io, try help.withError(a, "missing action: use `import`, `export`, `verify`, `list`, `browser`, or `github`"));
         return 2;
     }
     const home = platform_mod.homeDir(env) orelse {
@@ -147,6 +148,15 @@ fn mainInner(init: std.process.Init) !u8 {
         } else {
             writeFmtOut(io, "browser prune is off: pass --prune-browser to remove live browser history and reading-list items older than {d} days (bookmarks are never pruned)\n", .{prune_days});
         }
+        return if (rc_arch == 0 and rc_exp == 0) 0 else 1;
+    } else if (std.mem.eql(u8, action, "github")) {
+        if (argv.len > 1) {
+            writeOut(io, try help.withError(a, "github takes no positional arguments"));
+            return 2;
+        }
+        const rc_arch = try github_mod.archiveAll(a, io, output, dry_run);
+        if (dry_run) return rc_arch;
+        const rc_exp = try export_mod.runExport(a, io, output, platform_filter);
         return if (rc_arch == 0 and rc_exp == 0) 0 else 1;
     } else if (std.mem.eql(u8, action, "list")) {
         if (argv.len > 1) {

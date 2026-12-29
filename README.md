@@ -2,7 +2,7 @@
 
 Find social media archives on this computer, relocate unique archives to `~/Social/archives`, keep verified duplicates separately, and build consistent JSONL and JSON exports under `~/Social/<platform>`.
 
-The tool reads local archive files only. It uses no API key and no network connection. It keeps the raw archives intact and verifies every SHA-256 hash before it removes a source copy.
+The import, export, verify, and browser actions read local files only and use no network connection. The `github` action shells out to the authenticated GitHub CLI (`gh`) to fetch the signed-in user's own GitHub content, and needs no API key stored by this tool. The tool keeps the raw archives intact and verifies every SHA-256 hash before it removes a source copy.
 
 ## usage
 
@@ -46,6 +46,15 @@ Archive local browser profiles (macOS) and build browser records:
 `
 
 `browser` snapshots each Safari, Chrome, Brave, Vivaldi, Edge, Firefox, Waterfox, and Tor Browser profile's history database and bookmarks into `~/Social/archives/browser/<browser>/<profile>/`, keeps one `browser` manifest unit per profile, and exports `~/Social/browser/` records of kind `history`, `bookmark`, and `reading_list`. With `--prune-browser`, after a successful archive and export it deletes live browser history and reading-list entries older than 30 days (`--prune-browser-days=<n>` changes the threshold). Bookmarks are never pruned. Safari's reading list is stored inside `Bookmarks.plist` beside the bookmarks and is archived but not pruned. Close a browser before pruning it; a locked database is reported and skipped.
+
+Archive the signed-in user's GitHub content and build GitHub records:
+
+```sh
+./zig-out/bin/social-export github
+./zig-out/bin/social-export github --dry
+```
+
+`github` uses the authenticated GitHub CLI (`gh`) to snapshot all gists, issues, discussions, and authored comments of the signed-in user into `~/Social/archives/github/<login>/` as one `github` manifest unit, then exports `~/Social/github/` records of kind `gist`, `gist_comment`, `issue`, `issue_comment`, `discussion`, and `discussion_comment`. Only content authored by the signed-in user is archived; threads and comments by other people are not indexed. Gists containing only Markdown or text files (`.md`, `.markdown`, `.mdown`, `.mkd`, `.mdx`, `.txt`, `.text`) export as `gist` records; gists that contain code files are skipped from export but remain in the archive snapshot.
 
 
 ## supported platforms

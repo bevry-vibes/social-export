@@ -14,7 +14,7 @@ pub const usage =
     \\
     \\USAGE:
     \\`social-export <action> [...arguments] [...options]`
-    \\An action is required: `import`, `export`, `verify`, `list`, or `browser`.
+    \\An action is required: `import`, `export`, `verify`, `list`, `browser`, or `github`.
     \\
     \\OPTIONS:
     \\--help | -h | help
@@ -54,6 +54,13 @@ pub const usage =
     \\    With `--prune-browser`, after archival and export, delete live browser history and reading-list
     \\    entries older than 30 days (`--prune-browser-days=<n>` changes that). Bookmarks are never pruned.
     \\    Safari reading lists live inside Bookmarks.plist next to the bookmarks and are not pruned.
+    \\& github
+    \\    Archive the authenticated user's GitHub gists, issues, discussions, and authored comments
+    \\    into `<output>/archives/github/<login>/` using the GitHub CLI (`gh`) and export
+    \\    `<output>/github/` records: `gist`, `gist_comment`, `issue`, `issue_comment`,
+    \\    `discussion`, and `discussion_comment`. Only content authored by the signed-in user
+    \\    is archived. Gists that contain only Markdown/text files export as `gist` records;
+    \\    gists with code files are skipped.
     \\
     \\EXIT STATUSES:
     \\[0]  success
@@ -64,6 +71,7 @@ pub const usage =
     \\`social-export import ~/Downloads`
     \\`social-export export`
     \\`social-export verify`
+    \\`social-export github`
     \\
 ;
 

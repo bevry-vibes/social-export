@@ -32,8 +32,9 @@ Non-goals:
 | `src/lib/import.zig` | Scan roots, plan canonical and duplicate moves, write the manifest and duplicate register, verify, and list. |
 | `src/lib/export.zig` | Parse archives into uniform records and write per-platform data files. |
 | `src/lib/browser.zig` | Discover macOS browser profiles, snapshot history and bookmarks into `archives/browser/`, and prune live history and reading-list entries older than 30 days (bookmarks are never pruned). |
+| `src/lib/github.zig` | Query the authenticated GitHub CLI (`gh`) GraphQL API for the signed-in user's own gists, issues, discussions, and authored comments, and snapshot them into `archives/github/<login>/`. |
 | `src/lib/help.zig` | Print the command help and usage errors. |
-| `src/main.zig` | Parse arguments and dispatch `import`, `export`, `verify`, `list`, and `browser`. |
+| `src/main.zig` | Parse arguments and dispatch `import`, `export`, `verify`, `list`, `browser`, and `github`. |
 
 ## import and dedupe rules
 
@@ -60,6 +61,13 @@ Non-goals:
 - Each profile snapshots into `archives/browser/<browser>/<profile>/` as one `browser` manifest unit named `<browser>/<profile>`: `History` + `Bookmarks` (Chromium), `places.sqlite` (Firefox-family), `History.db` + `Bookmarks.xml` (Safari, converted with `plutil -convert xml1`). SQLite snapshots use `VACUUM INTO`; when a running browser locks the database, the file is copied with its `-wal` log and checkpointed with `PRAGMA journal_mode=DELETE`. Runtime tools: `/usr/bin/sqlite3`, `/usr/bin/plutil`, `/bin/cp`.
 - `export` reads only the archived snapshots: Chromium `urls` and `Bookmarks` JSON trees, Firefox `moz_places` plus `moz_bookmarks` (the `guid = 'readinglist'` folder is `reading_list`, other folders are `bookmark`), Safari `history_visits`/`history_items` and the `com.apple.ReadingList` folder inside `Bookmarks.xml`. Times are normalised to ISO-8601 UTC from WebKit (1601) microseconds, Unix microseconds, and Mac (2001) seconds.
 - `--prune-browser` runs only after archive and export succeed, and only when `--dry` is absent. It deletes live history visits/URLs older than 30 days (`--prune-browser-days=<n>` overrides) for every profile, and Firefox reading-list entries older than 30 days in the `guid = 'readinglist'` folder. Bookmarks are never pruned. Safari's reading list is stored inside `Bookmarks.plist` beside bookmarks and is archived but not pruned. A locked database (browser open) is reported as a failure and skipped.
+
+## github archive rules
+
+- `github` resolves the signed-in login with `gh api user --jq .login`. It requires the GitHub CLI (`gh`) to be installed and authenticated via `gh auth login`; the tool never reads or stores the token itself.
+- GraphQL viewer connections enumerate only the signed-in user's own content: `viewer.gists`, `viewer.gistComments`, `viewer.issues`, `viewer.issueComments`, `viewer.repositoryDiscussions`, and `viewer.repositoryDiscussionComments`. Every authored connection is filtered to nodes whose `author.login` matches the signed-in login, so threads and comments by other people are not indexed.
+- Each connection is fetched with `gh api graphql --paginate --slurp` and saved as raw GraphQL nodes in `archives/github/<login>/`: `profile.json`, `gists.json`, `gist_comments.json`, `issues.json`, `issue_comments.json`, `discussions.json`, and `discussion_comments.json`. The directory is one `github` manifest unit named `<login>`.
+- `export` emits `gist`, `gist_comment`, `issue`, `issue_comment`, `discussion`, and `discussion_comment` records. Gists export only when every file has a Markdown or text extension (`.md`, `.markdown`, `.mdown`, `.mkd`, `.mdx`, `.txt`, `.text`); gists containing code files remain in the snapshot but are skipped from records. Multi-file text gists join file texts with a blank line.
 
 ## storage note
 

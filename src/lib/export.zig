@@ -11,6 +11,7 @@ const browser_mod = @import("browser.zig");
 const csv = @import("csv.zig");
 const detect = @import("detect.zig");
 const fsops = @import("fsops.zig");
+const github_mod = @import("github.zig");
 const import_mod = @import("import.zig");
 const zipread = @import("zipread.zig");
 
@@ -1459,6 +1460,242 @@ fn processBrowser(run: *Run, output: []const u8, units: []const ManifestUnit) !v
     }
 }
 
+// =====================================
+// GITHUB
+
+fn jsonObjectField(obj: std.json.ObjectMap, key: []const u8) ?std.json.ObjectMap {
+    const v = obj.get(key) orelse return null;
+    if (v != .object) return null;
+    return v.object;
+}
+
+fn jsonNestedStr(obj: std.json.ObjectMap, key: []const u8, sub: []const u8) []const u8 {
+    const child = jsonObjectField(obj, key) orelse return "";
+    return jsonStr(child, sub) orelse "";
+}
+
+fn readJsonArrayFile(a: std.mem.Allocator, io: std.Io, path: []const u8) ?std.json.Value {
+    const bytes = fsops.readFile(a, io, path, 512 * 1024 * 1024) catch return null;
+    const val = parseJson(a, bytes) orelse return null;
+    if (val != .array) return null;
+    return val;
+}
+
+fn githubAuthorIsUnit(obj: std.json.ObjectMap, unit_name: []const u8) bool {
+    const author = jsonNestedStr(obj, "author", "login");
+    if (author.len == 0) return false;
+    return std.ascii.eqlIgnoreCase(author, unit_name);
+}
+
+fn githubGistIsTextOnly(gist: std.json.ObjectMap) bool {
+    const files_val = gist.get("files") orelse return false;
+    if (files_val != .array or files_val.array.items.len == 0) return false;
+    for (files_val.array.items) |fv| {
+        if (fv != .object) return false;
+        const name = jsonStr(fv.object, "name") orelse return false;
+        if (!github_mod.isTextGistFileName(name)) return false;
+    }
+    return true;
+}
+
+fn githubGistTitle(gist: std.json.ObjectMap) []const u8 {
+    const desc = jsonStr(gist, "description") orelse "";
+    if (desc.len > 0) return desc;
+    if (gist.get("files")) |fv| {
+        if (fv == .array) {
+            for (fv.array.items) |file_v| {
+                if (file_v != .object) continue;
+                if (jsonStr(file_v.object, "name")) |name| {
+                    if (name.len > 0) return name;
+                }
+            }
+        }
+    }
+    return jsonStr(gist, "name") orelse "";
+}
+
+fn githubGistText(a: std.mem.Allocator, gist: std.json.ObjectMap) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    if (gist.get("files")) |fv| {
+        if (fv == .array) {
+            for (fv.array.items) |file_v| {
+                if (file_v != .object) continue;
+                const txt = jsonStr(file_v.object, "text") orelse continue;
+                if (out.items.len > 0) try out.appendSlice(a, "\n\n");
+                try out.appendSlice(a, txt);
+            }
+        }
+    }
+    return out.toOwnedSlice(a);
+}
+
+fn githubAdd(run: *Run, unit_name: []const u8, kind: []const u8, id: []const u8, time: []const u8, title: []const u8, text: []const u8, url: []const u8) !void {
+    try run.add(.{
+        .platform = run.platform.name(),
+        .@"export" = unit_name,
+        .kind = kind,
+        .id = id,
+        .time = time,
+        .title = title,
+        .text = text,
+        .url = url,
+        .sources = try browserSources(run.a, unit_name),
+    });
+}
+
+fn processGithub(run: *Run, output: []const u8, units: []const ManifestUnit) !void {
+    for (units) |unit| {
+        const base = try std.fs.path.join(run.a, &.{ output, unit.path });
+        {
+            const path = try std.fs.path.join(run.a, &.{ base, "gists.json" });
+            if (fsops.exists(run.io, path)) {
+                if (readJsonArrayFile(run.a, run.io, path)) |val| {
+                    var n: u64 = 0;
+                    var skipped: u64 = 0;
+                    for (val.array.items) |gv| {
+                        if (gv != .object) continue;
+                        const gist = gv.object;
+                        if (!githubGistIsTextOnly(gist)) {
+                            skipped += 1;
+                            continue;
+                        }
+                        const url = jsonStr(gist, "url") orelse "";
+                        const name = jsonStr(gist, "name") orelse "";
+                        const id = if (url.len > 0) url else name;
+                        const text = try githubGistText(run.a, gist);
+                        try githubAdd(run, unit.name, "gist", id, jsonStr(gist, "createdAt") orelse "", githubGistTitle(gist), text, url);
+                        n += 1;
+                    }
+                    const note = if (skipped > 0)
+                        try std.fmt.allocPrint(run.a, "text/markdown gists; skipped {d} code gists", .{skipped})
+                    else
+                        "text/markdown gists";
+                    try run.noteExport(unit.name, "github_gists", n, note);
+                } else {
+                    try run.errors.append(run.a, try std.fmt.allocPrint(run.a, "{s}: gists.json parse failed", .{unit.name}));
+                }
+            }
+        }
+        {
+            const path = try std.fs.path.join(run.a, &.{ base, "gist_comments.json" });
+            if (fsops.exists(run.io, path)) {
+                if (readJsonArrayFile(run.a, run.io, path)) |val| {
+                    var n: u64 = 0;
+                    for (val.array.items) |cv| {
+                        if (cv != .object) continue;
+                        const c = cv.object;
+                        if (!githubAuthorIsUnit(c, unit.name)) continue;
+                        var title: []const u8 = "";
+                        var gurl: []const u8 = "";
+                        if (jsonObjectField(c, "gist")) |g| {
+                            title = jsonStr(g, "description") orelse "";
+                            if (title.len == 0) title = jsonStr(g, "name") orelse "";
+                            gurl = jsonStr(g, "url") orelse "";
+                        }
+                        const dbid = jsonScalar(run.a, c, "databaseId") orelse "";
+                        const url = if (gurl.len > 0 and dbid.len > 0)
+                            try std.fmt.allocPrint(run.a, "{s}#gistcomment-{s}", .{ gurl, dbid })
+                        else if (gurl.len > 0)
+                            gurl
+                        else
+                            jsonStr(c, "id") orelse "";
+                        const id = if (url.len > 0) url else jsonStr(c, "id") orelse "";
+                        try githubAdd(run, unit.name, "gist_comment", id, jsonStr(c, "createdAt") orelse "", title, jsonStr(c, "body") orelse "", url);
+                        n += 1;
+                    }
+                    try run.noteExport(unit.name, "github_gist_comments", n, "gist comments");
+                } else {
+                    try run.errors.append(run.a, try std.fmt.allocPrint(run.a, "{s}: gist_comments.json parse failed", .{unit.name}));
+                }
+            }
+        }
+        {
+            const path = try std.fs.path.join(run.a, &.{ base, "issues.json" });
+            if (fsops.exists(run.io, path)) {
+                if (readJsonArrayFile(run.a, run.io, path)) |val| {
+                    var n: u64 = 0;
+                    for (val.array.items) |iv| {
+                        if (iv != .object) continue;
+                        const o = iv.object;
+                        if (!githubAuthorIsUnit(o, unit.name)) continue;
+                        const url = jsonStr(o, "url") orelse "";
+                        const id = if (url.len > 0) url else jsonScalar(run.a, o, "number") orelse "";
+                        try githubAdd(run, unit.name, "issue", id, jsonStr(o, "createdAt") orelse "", jsonStr(o, "title") orelse "", jsonStr(o, "body") orelse "", url);
+                        n += 1;
+                    }
+                    try run.noteExport(unit.name, "github_issues", n, "issues");
+                } else {
+                    try run.errors.append(run.a, try std.fmt.allocPrint(run.a, "{s}: issues.json parse failed", .{unit.name}));
+                }
+            }
+        }
+        {
+            const path = try std.fs.path.join(run.a, &.{ base, "issue_comments.json" });
+            if (fsops.exists(run.io, path)) {
+                if (readJsonArrayFile(run.a, run.io, path)) |val| {
+                    var n: u64 = 0;
+                    for (val.array.items) |cv| {
+                        if (cv != .object) continue;
+                        const c = cv.object;
+                        if (!githubAuthorIsUnit(c, unit.name)) continue;
+                        var title: []const u8 = "";
+                        if (jsonObjectField(c, "issue")) |iss| title = jsonStr(iss, "title") orelse "";
+                        const url = jsonStr(c, "url") orelse "";
+                        const id = if (url.len > 0) url else jsonStr(c, "id") orelse "";
+                        try githubAdd(run, unit.name, "issue_comment", id, jsonStr(c, "createdAt") orelse "", title, jsonStr(c, "body") orelse "", url);
+                        n += 1;
+                    }
+                    try run.noteExport(unit.name, "github_issue_comments", n, "issue comments");
+                } else {
+                    try run.errors.append(run.a, try std.fmt.allocPrint(run.a, "{s}: issue_comments.json parse failed", .{unit.name}));
+                }
+            }
+        }
+        {
+            const path = try std.fs.path.join(run.a, &.{ base, "discussions.json" });
+            if (fsops.exists(run.io, path)) {
+                if (readJsonArrayFile(run.a, run.io, path)) |val| {
+                    var n: u64 = 0;
+                    for (val.array.items) |dv| {
+                        if (dv != .object) continue;
+                        const o = dv.object;
+                        if (!githubAuthorIsUnit(o, unit.name)) continue;
+                        const url = jsonStr(o, "url") orelse "";
+                        const id = if (url.len > 0) url else jsonScalar(run.a, o, "number") orelse "";
+                        try githubAdd(run, unit.name, "discussion", id, jsonStr(o, "createdAt") orelse "", jsonStr(o, "title") orelse "", jsonStr(o, "body") orelse "", url);
+                        n += 1;
+                    }
+                    try run.noteExport(unit.name, "github_discussions", n, "discussions");
+                } else {
+                    try run.errors.append(run.a, try std.fmt.allocPrint(run.a, "{s}: discussions.json parse failed", .{unit.name}));
+                }
+            }
+        }
+        {
+            const path = try std.fs.path.join(run.a, &.{ base, "discussion_comments.json" });
+            if (fsops.exists(run.io, path)) {
+                if (readJsonArrayFile(run.a, run.io, path)) |val| {
+                    var n: u64 = 0;
+                    for (val.array.items) |cv| {
+                        if (cv != .object) continue;
+                        const c = cv.object;
+                        if (!githubAuthorIsUnit(c, unit.name)) continue;
+                        var title: []const u8 = "";
+                        if (jsonObjectField(c, "discussion")) |disc| title = jsonStr(disc, "title") orelse "";
+                        const url = jsonStr(c, "url") orelse "";
+                        const id = if (url.len > 0) url else jsonStr(c, "id") orelse "";
+                        try githubAdd(run, unit.name, "discussion_comment", id, jsonStr(c, "createdAt") orelse "", title, jsonStr(c, "body") orelse "", url);
+                        n += 1;
+                    }
+                    try run.noteExport(unit.name, "github_discussion_comments", n, "discussion comments");
+                } else {
+                    try run.errors.append(run.a, try std.fmt.allocPrint(run.a, "{s}: discussion_comments.json parse failed", .{unit.name}));
+                }
+            }
+        }
+    }
+}
+
 fn processUnits(run: *Run, output: []const u8, units: []const ManifestUnit) !void {
     switch (run.platform) {
         .twitter => try processTwitter(run, output, units),
@@ -1477,6 +1714,7 @@ fn processUnits(run: *Run, output: []const u8, units: []const ManifestUnit) !voi
         .piktochart => try processGeneric(run, output, units, "piktochart_archive"),
         .wire => try processGeneric(run, output, units, "wire_backup"),
         .browser => try processBrowser(run, output, units),
+        .github => try processGithub(run, output, units),
     }
 }
 
@@ -1633,3 +1871,76 @@ test "archiveDate extracts snapshot dates" {
     try std.testing.expectEqualStrings("2021-07-19", try archiveDate(a, "/x/2021-07-19 - twitter export.zip"));
     try std.testing.expectEqualStrings("", try archiveDate(a, "/x/export.zip"));
 }
+test "processGithub exports own posts and comments and skips code gists" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    const tmp = "/tmp/social-export-github-test";
+    std.Io.Dir.cwd().deleteTree(io, tmp) catch {};
+    defer std.Io.Dir.cwd().deleteTree(io, tmp) catch {};
+    const base = try std.fs.path.join(a, &.{ tmp, "archives", "github", "tester" });
+    try fsops.ensureDir(io, base);
+    try fsops.writeFile(io, try std.fs.path.join(a, &.{ base, "gists.json" }),
+        \\[
+        \\ {"id":"g1","name":"abc","description":"Notes","url":"https://gist.github.com/abc","createdAt":"2020-01-01T00:00:00Z","files":[{"name":"README.md","text":"# Hello"},{"name":"more.txt","text":"More"}]},
+        \\ {"id":"g2","name":"def","description":"Code","url":"https://gist.github.com/def","createdAt":"2020-01-02T00:00:00Z","files":[{"name":"main.js","text":"console.log(1)"}]}
+        \\]
+    );
+    try fsops.writeFile(io, try std.fs.path.join(a, &.{ base, "gist_comments.json" }),
+        \\[
+        \\ {"id":"c1","databaseId":42,"body":"Gist comment","createdAt":"2020-02-01T00:00:00Z","author":{"login":"tester"},"gist":{"name":"abc","description":"Notes","url":"https://gist.github.com/abc"}},
+        \\ {"id":"c2","databaseId":43,"body":"Other","createdAt":"2020-02-02T00:00:00Z","author":{"login":"other"},"gist":{"name":"abc","description":"Notes","url":"https://gist.github.com/abc"}}
+        \\]
+    );
+    try fsops.writeFile(io, try std.fs.path.join(a, &.{ base, "issues.json" }),
+        \\[
+        \\ {"number":1,"title":"Bug","body":"Issue body","url":"https://github.com/o/r/issues/1","createdAt":"2020-03-01T00:00:00Z","author":{"login":"tester"}},
+        \\ {"number":2,"title":"Theirs","body":"Other body","url":"https://github.com/o/r/issues/2","createdAt":"2020-03-02T00:00:00Z","author":{"login":"other"}}
+        \\]
+    );
+    try fsops.writeFile(io, try std.fs.path.join(a, &.{ base, "issue_comments.json" }),
+        \\[
+        \\ {"id":"ic1","url":"https://github.com/o/r/issues/1#issuecomment-1","body":"Issue comment","createdAt":"2020-03-03T00:00:00Z","author":{"login":"tester"},"issue":{"number":1,"title":"Bug"}}
+        \\]
+    );
+    try fsops.writeFile(io, try std.fs.path.join(a, &.{ base, "discussions.json" }),
+        \\[
+        \\ {"number":5,"title":"Idea","body":"Discussion body","url":"https://github.com/o/r/discussions/5","createdAt":"2020-04-01T00:00:00Z","author":{"login":"tester"}}
+        \\]
+    );
+    try fsops.writeFile(io, try std.fs.path.join(a, &.{ base, "discussion_comments.json" }),
+        \\[
+        \\ {"id":"dc1","url":"https://github.com/o/r/discussions/5#discussioncomment-1","body":"Reply","createdAt":"2020-04-02T00:00:00Z","author":{"login":"tester"},"discussion":{"number":5,"title":"Idea"}}
+        \\]
+    );
+    var run = Run{ .a = a, .io = io, .platform = .github };
+    const unit = ManifestUnit{
+        .platform = "github",
+        .kind = "dir",
+        .name = "tester",
+        .path = "archives/github/tester",
+        .sha256 = "",
+        .bytes = 0,
+        .file_count = 0,
+        .source_path = "",
+    };
+    try processGithub(&run, tmp, &.{unit});
+    try std.testing.expectEqual(@as(usize, 6), run.records.items.len);
+    var saw_gist = false;
+    var saw_code = false;
+    for (run.records.items) |rec| {
+        if (std.mem.indexOf(u8, rec.text, "console.log") != null) saw_code = true;
+        if (std.mem.eql(u8, rec.kind, "gist")) {
+            saw_gist = true;
+            try std.testing.expectEqualStrings("Notes", rec.title);
+            try std.testing.expectEqualStrings("# Hello\n\nMore", rec.text);
+        }
+        if (std.mem.eql(u8, rec.kind, "gist_comment")) {
+            try std.testing.expectEqualStrings("https://gist.github.com/abc#gistcomment-42", rec.url);
+        }
+    }
+    try std.testing.expect(saw_gist);
+    try std.testing.expect(!saw_code);
+}
+
