@@ -1693,6 +1693,27 @@ fn processGithub(run: *Run, output: []const u8, units: []const ManifestUnit) !vo
                 }
             }
         }
+        {
+            const path = try std.fs.path.join(run.a, &.{ base, "stars.json" });
+            if (fsops.exists(run.io, path)) {
+                if (readJsonArrayFile(run.a, run.io, path)) |val| {
+                    var n: u64 = 0;
+                    for (val.array.items) |ev| {
+                        if (ev != .object) continue;
+                        const edge = ev.object;
+                        const node = jsonObjectField(edge, "node") orelse continue;
+                        const url = jsonStr(node, "url") orelse "";
+                        const name = jsonStr(node, "nameWithOwner") orelse "";
+                        const id = if (url.len > 0) url else name;
+                        try githubAdd(run, unit.name, "star", id, jsonStr(edge, "starredAt") orelse "", name, jsonStr(node, "description") orelse "", url);
+                        n += 1;
+                    }
+                    try run.noteExport(unit.name, "github_stars", n, "stars");
+                } else {
+                    try run.errors.append(run.a, try std.fmt.allocPrint(run.a, "{s}: stars.json parse failed", .{unit.name}));
+                }
+            }
+        }
     }
 }
 
@@ -1914,6 +1935,11 @@ test "processGithub exports own posts and comments and skips code gists" {
         \\ {"id":"dc1","url":"https://github.com/o/r/discussions/5#discussioncomment-1","body":"Reply","createdAt":"2020-04-02T00:00:00Z","author":{"login":"tester"},"discussion":{"number":5,"title":"Idea"}}
         \\]
     );
+    try fsops.writeFile(io, try std.fs.path.join(a, &.{ base, "stars.json" }),
+        \\[
+        \\ {"starredAt":"2020-05-01T00:00:00Z","node":{"nameWithOwner":"owner/repo","url":"https://github.com/owner/repo","description":"Starred repo"}}
+        \\]
+    );
     var run = Run{ .a = a, .io = io, .platform = .github };
     const unit = ManifestUnit{
         .platform = "github",
@@ -1926,8 +1952,9 @@ test "processGithub exports own posts and comments and skips code gists" {
         .source_path = "",
     };
     try processGithub(&run, tmp, &.{unit});
-    try std.testing.expectEqual(@as(usize, 6), run.records.items.len);
+    try std.testing.expectEqual(@as(usize, 7), run.records.items.len);
     var saw_gist = false;
+    var saw_star = false;
     var saw_code = false;
     for (run.records.items) |rec| {
         if (std.mem.indexOf(u8, rec.text, "console.log") != null) saw_code = true;
@@ -1939,8 +1966,16 @@ test "processGithub exports own posts and comments and skips code gists" {
         if (std.mem.eql(u8, rec.kind, "gist_comment")) {
             try std.testing.expectEqualStrings("https://gist.github.com/abc#gistcomment-42", rec.url);
         }
+        if (std.mem.eql(u8, rec.kind, "star")) {
+            saw_star = true;
+            try std.testing.expectEqualStrings("owner/repo", rec.title);
+            try std.testing.expectEqualStrings("Starred repo", rec.text);
+            try std.testing.expectEqualStrings("2020-05-01T00:00:00Z", rec.time);
+            try std.testing.expectEqualStrings("https://github.com/owner/repo", rec.url);
+        }
     }
     try std.testing.expect(saw_gist);
+    try std.testing.expect(saw_star);
     try std.testing.expect(!saw_code);
 }
 

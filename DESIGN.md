@@ -32,7 +32,7 @@ Non-goals:
 | `src/lib/import.zig` | Scan roots, plan canonical and duplicate moves, write the manifest and duplicate register, verify, and list. |
 | `src/lib/export.zig` | Parse archives into uniform records and write per-platform data files. |
 | `src/lib/browser.zig` | Discover macOS browser profiles, snapshot history and bookmarks into `archives/browser/`, and prune live history and reading-list entries older than 30 days (bookmarks are never pruned). |
-| `src/lib/github.zig` | Query the authenticated GitHub CLI (`gh`) GraphQL API for the signed-in user's own gists, issues, discussions, and authored comments, and snapshot them into `archives/github/<login>/`. |
+| `src/lib/github.zig` | Query the authenticated GitHub CLI (`gh`) GraphQL API for the signed-in user's own gists, issues, discussions, authored comments, and starred repositories, and snapshot them into `archives/github/<login>/`. |
 | `src/lib/help.zig` | Print the command help and usage errors. |
 | `src/main.zig` | Parse arguments and dispatch `import`, `export`, `verify`, `list`, `browser`, and `github`. |
 
@@ -65,9 +65,9 @@ Non-goals:
 ## github archive rules
 
 - `github` resolves the signed-in login with `gh api user --jq .login`. It requires the GitHub CLI (`gh`) to be installed and authenticated via `gh auth login`; the tool never reads or stores the token itself.
-- GraphQL viewer connections enumerate only the signed-in user's own content: `viewer.gists`, `viewer.gistComments`, `viewer.issues`, `viewer.issueComments`, `viewer.repositoryDiscussions`, and `viewer.repositoryDiscussionComments`. Every authored connection is filtered to nodes whose `author.login` matches the signed-in login, so threads and comments by other people are not indexed.
-- Each connection is fetched with `gh api graphql --paginate --slurp` and saved as raw GraphQL nodes in `archives/github/<login>/`: `profile.json`, `gists.json`, `gist_comments.json`, `issues.json`, `issue_comments.json`, `discussions.json`, and `discussion_comments.json`. The directory is one `github` manifest unit named `<login>`.
-- `export` emits `gist`, `gist_comment`, `issue`, `issue_comment`, `discussion`, and `discussion_comment` records. Gists export only when every file has a Markdown or text extension (`.md`, `.markdown`, `.mdown`, `.mkd`, `.mdx`, `.txt`, `.text`); gists containing code files remain in the snapshot but are skipped from records. Multi-file text gists join file texts with a blank line.
+- GraphQL viewer connections enumerate only the signed-in user's own content: `viewer.gists`, `viewer.gistComments`, `viewer.issues`, `viewer.issueComments`, `viewer.repositoryDiscussions`, `viewer.repositoryDiscussionComments`, and `viewer.starredRepositories`. Every authored connection is filtered to nodes whose `author.login` matches the signed-in login, so threads and comments by other people are not indexed.
+- Each connection is fetched with `gh api graphql --paginate --slurp` and saved as raw GraphQL nodes in `archives/github/<login>/`: `profile.json`, `gists.json`, `gist_comments.json`, `issues.json`, `issue_comments.json`, `discussions.json`, `discussion_comments.json`, and `stars.json` (starred repository edges with `starredAt`). The directory is one `github` manifest unit named `<login>`.
+- `export` emits `gist`, `gist_comment`, `issue`, `issue_comment`, `discussion`, `discussion_comment`, and `star` records. A `star` record uses the starred time, repository `nameWithOwner` as title, repository description as text, and repository URL. Gists export only when every file has a Markdown or text extension (`.md`, `.markdown`, `.mdown`, `.mkd`, `.mdx`, `.txt`, `.text`); gists containing code files remain in the snapshot but are skipped from records. Multi-file text gists join file texts with a blank line.
 
 ## storage note
 

@@ -54,10 +54,11 @@ Archive the signed-in user's GitHub content and build GitHub records:
 ./zig-out/bin/social-export github --dry
 ```
 
-`github` uses the authenticated GitHub CLI (`gh`) to snapshot all gists, issues, discussions, and authored comments of the signed-in user into `~/Social/archives/github/<login>/` as one `github` manifest unit, then exports `~/Social/github/` records of kind `gist`, `gist_comment`, `issue`, `issue_comment`, `discussion`, and `discussion_comment`. Only content authored by the signed-in user is archived; threads and comments by other people are not indexed. Gists containing only Markdown or text files (`.md`, `.markdown`, `.mdown`, `.mkd`, `.mdx`, `.txt`, `.text`) export as `gist` records; gists that contain code files are skipped from export but remain in the archive snapshot.
+`github` uses the authenticated GitHub CLI (`gh`) to snapshot all gists, issues, discussions, authored comments, and starred repositories of the signed-in user into `~/Social/archives/github/<login>/` as one `github` manifest unit, then exports `~/Social/github/` records of kind `gist`, `gist_comment`, `issue`, `issue_comment`, `discussion`, `discussion_comment`, and `star`. Only content authored by the signed-in user is archived; threads and comments by other people are not indexed. Gists containing only Markdown or text files (`.md`, `.markdown`, `.mdown`, `.mkd`, `.mdx`, `.txt`, `.text`) export as `gist` records; gists that contain code files are skipped from export but remain in the archive snapshot.
 
 
 ## supported platforms
+- GitHub: the signed-in user's gists, issues, discussions, authored gist, issue, and discussion comments, and starred repositories, archived through the authenticated GitHub CLI. Markdown/text-only gists export as records; gists containing code files are archived but skipped from export. Stars export as `star` records with the repository name, description, and starred time.
 - Browsers (macOS): Safari, Chrome, Brave, Vivaldi, Edge, Firefox, Waterfox, and Tor Browser profiles. History, bookmarks, and reading lists export as `history`, `bookmark`, and `reading_list` records; `--prune-browser` prunes live history and reading-list entries older than 30 days and never prunes bookmarks.
 
 - Twitter and X: YTD tweet files, Grailbird monthly tweet files, supplementary archive files, and Jumbo privacy tweet folders. Tweets merge by id across snapshots; the newest snapshot determines whether a tweet is `live` or `deleted`.

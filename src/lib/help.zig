@@ -55,12 +55,12 @@ pub const usage =
     \\    entries older than 30 days (`--prune-browser-days=<n>` changes that). Bookmarks are never pruned.
     \\    Safari reading lists live inside Bookmarks.plist next to the bookmarks and are not pruned.
     \\& github
-    \\    Archive the authenticated user's GitHub gists, issues, discussions, and authored comments
-    \\    into `<output>/archives/github/<login>/` using the GitHub CLI (`gh`) and export
-    \\    `<output>/github/` records: `gist`, `gist_comment`, `issue`, `issue_comment`,
-    \\    `discussion`, and `discussion_comment`. Only content authored by the signed-in user
-    \\    is archived. Gists that contain only Markdown/text files export as `gist` records;
-    \\    gists with code files are skipped.
+    \\    Archive the authenticated user's GitHub gists, issues, discussions, authored comments,
+    \\    and starred repositories into `<output>/archives/github/<login>/` using the GitHub
+    \\    CLI (`gh`) and export `<output>/github/` records: `gist`, `gist_comment`, `issue`,
+    \\    `issue_comment`, `discussion`, `discussion_comment`, and `star`. Only content
+    \\    authored by the signed-in user is archived. Gists that contain only Markdown/text
+    \\    files export as `gist` records; gists with code files are skipped.
     \\
     \\EXIT STATUSES:
     \\[0]  success

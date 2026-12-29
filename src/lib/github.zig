@@ -58,6 +58,7 @@ const Connection = struct {
     file: []const u8,
     label: []const u8,
     require_author: bool,
+    from_edges: bool = false,
     query: []const u8,
 };
 
@@ -232,6 +233,35 @@ const connections = [_]Connection{
         \\}
         ,
     },
+    .{
+        .field = "starredRepositories",
+        .file = "stars.json",
+        .label = "stars",
+        .require_author = false,
+        .from_edges = true,
+        .query =
+        \\query($endCursor: String) {
+        \\  viewer {
+        \\    starredRepositories(first: 100, after: $endCursor, orderBy: {field: STARRED_AT, direction: DESC}) {
+        \\      pageInfo { hasNextPage endCursor }
+        \\      edges {
+        \\        starredAt
+        \\        node {
+        \\          nameWithOwner
+        \\          url
+        \\          description
+        \\          homepageUrl
+        \\          isPrivate
+        \\          primaryLanguage { name }
+        \\          stargazerCount
+        \\          forkCount
+        \\        }
+        \\      }
+        \\    }
+        \\  }
+        \\}
+        ,
+    },
 };
 
 fn parseJson(a: std.mem.Allocator, bytes: []const u8) ?std.json.Value {
@@ -282,9 +312,15 @@ fn fetchConnection(a: std.mem.Allocator, io: std.Io, conn: Connection, login: []
         if (viewer_val != .object) continue;
         const conn_val = viewer_val.object.get(conn.field) orelse continue;
         if (conn_val != .object) continue;
-        const nodes_val = conn_val.object.get("nodes") orelse continue;
-        if (nodes_val != .array) continue;
-        for (nodes_val.array.items) |node| try nodes.append(a, node);
+        if (conn.from_edges) {
+            const edges_val = conn_val.object.get("edges") orelse continue;
+            if (edges_val != .array) continue;
+            for (edges_val.array.items) |edge| try nodes.append(a, edge);
+        } else {
+            const nodes_val = conn_val.object.get("nodes") orelse continue;
+            if (nodes_val != .array) continue;
+            for (nodes_val.array.items) |node| try nodes.append(a, node);
+        }
     }
     const raw = try nodes.toOwnedSlice(a);
     if (!conn.require_author) return raw;
