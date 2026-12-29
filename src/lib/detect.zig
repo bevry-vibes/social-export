@@ -26,6 +26,7 @@ pub const Platform = enum {
     delicious,
     piktochart,
     wire,
+    browser,
 
     pub fn name(self: Platform) []const u8 {
         return switch (self) {

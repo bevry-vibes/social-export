@@ -14,7 +14,7 @@ pub const usage =
     \\
     \\USAGE:
     \\`social-export <action> [...arguments] [...options]`
-    \\An action is required: `import`, `export`, `verify`, or `list`.
+    \\An action is required: `import`, `export`, `verify`, `list`, or `browser`.
     \\
     \\OPTIONS:
     \\--help | -h | help
@@ -27,6 +27,11 @@ pub const usage =
     \\    Report without writing or moving.
     \\--platform=<id>
     \\    Limit import or export to one platform.
+    \\--prune-browser
+    \\    With the `browser` action, after a successful archive and export, prune live browser history
+    \\    and reading-list entries older than 30 days. Bookmarks are never pruned.
+    \\--prune-browser-days=<n>
+    \\    Age threshold in days for `--prune-browser` (default: 30).
     \\
     \\ACTIONS:
     \\& import [paths...]
@@ -42,6 +47,13 @@ pub const usage =
     \\    Recompute hashes for every manifest and duplicate unit and report mismatches.
     \\& list
     \\    Print manifest units and duplicates as JSONL.
+    \\& browser
+    \\    Archive local browser profiles (Safari, Chrome, Brave, Vivaldi, Edge, Firefox, Waterfox, Tor Browser)
+    \\    into `<output>/archives/browser/<browser>/<profile>/` and export `<output>/browser/` records:
+    \\    `history`, `bookmark`, and `reading_list`.
+    \\    With `--prune-browser`, after archival and export, delete live browser history and reading-list
+    \\    entries older than 30 days (`--prune-browser-days=<n>` changes that). Bookmarks are never pruned.
+    \\    Safari reading lists live inside Bookmarks.plist next to the bookmarks and are not pruned.
     \\
     \\EXIT STATUSES:
     \\[0]  success

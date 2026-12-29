@@ -31,8 +31,9 @@ Non-goals:
 | `src/lib/csv.zig` | Parse RFC 4180 CSV files for LinkedIn and Google exports. |
 | `src/lib/import.zig` | Scan roots, plan canonical and duplicate moves, write the manifest and duplicate register, verify, and list. |
 | `src/lib/export.zig` | Parse archives into uniform records and write per-platform data files. |
+| `src/lib/browser.zig` | Discover macOS browser profiles, snapshot history and bookmarks into `archives/browser/`, and prune live history and reading-list entries older than 30 days (bookmarks are never pruned). |
 | `src/lib/help.zig` | Print the command help and usage errors. |
-| `src/main.zig` | Parse arguments and dispatch `import`, `export`, `verify`, and `list`. |
+| `src/main.zig` | Parse arguments and dispatch `import`, `export`, `verify`, `list`, and `browser`. |
 
 ## import and dedupe rules
 
@@ -52,6 +53,13 @@ Non-goals:
 - Medium merges posts by date and normalized title slug across the old and new exports.
 - Google Takeout classification inspects the `Takeout/` service folders. Mail-only takeouts return no platform. YouTube-only takeouts go to `youtube`. General takeouts with social services go to `google`.
 - Unsupported or supplementary files remain indexed by the manifest, and their export entry records `supplementary` or `archive` with a file count.
+
+## browser archive and prune rules
+
+- `browser` discovers profiles under `~/Library/`: Safari, Chromium-family (Chrome, Brave, Vivaldi, Edge) profiles with a `History` or `Bookmarks` file, and Firefox-family (Firefox, Waterfox, Tor Browser) profiles with `places.sqlite`. macOS only; other platforms report no profiles.
+- Each profile snapshots into `archives/browser/<browser>/<profile>/` as one `browser` manifest unit named `<browser>/<profile>`: `History` + `Bookmarks` (Chromium), `places.sqlite` (Firefox-family), `History.db` + `Bookmarks.xml` (Safari, converted with `plutil -convert xml1`). SQLite snapshots use `VACUUM INTO`; when a running browser locks the database, the file is copied with its `-wal` log and checkpointed with `PRAGMA journal_mode=DELETE`. Runtime tools: `/usr/bin/sqlite3`, `/usr/bin/plutil`, `/bin/cp`.
+- `export` reads only the archived snapshots: Chromium `urls` and `Bookmarks` JSON trees, Firefox `moz_places` plus `moz_bookmarks` (the `guid = 'readinglist'` folder is `reading_list`, other folders are `bookmark`), Safari `history_visits`/`history_items` and the `com.apple.ReadingList` folder inside `Bookmarks.xml`. Times are normalised to ISO-8601 UTC from WebKit (1601) microseconds, Unix microseconds, and Mac (2001) seconds.
+- `--prune-browser` runs only after archive and export succeed, and only when `--dry` is absent. It deletes live history visits/URLs older than 30 days (`--prune-browser-days=<n>` overrides) for every profile, and Firefox reading-list entries older than 30 days in the `guid = 'readinglist'` folder. Bookmarks are never pruned. Safari's reading list is stored inside `Bookmarks.plist` beside bookmarks and is archived but not pruned. A locked database (browser open) is reported as a failure and skipped.
 
 ## storage note
 

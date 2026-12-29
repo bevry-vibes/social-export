@@ -8,6 +8,7 @@
 
 const std = @import("std");
 const build_options = @import("build_options");
+const browser_mod = @import("lib/browser.zig");
 const detect = @import("lib/detect.zig");
 const export_mod = @import("lib/export.zig");
 const help = @import("lib/help.zig");
@@ -20,6 +21,13 @@ fn writeOut(io: std.Io, text: []const u8) void {
 
 fn writeErr(io: std.Io, text: []const u8) void {
     std.Io.File.stderr().writeStreamingAll(io, text) catch {};
+}
+
+fn writeFmtOut(io: std.Io, comptime fmt: []const u8, args: anytype) void {
+    const a = std.heap.page_allocator;
+    const text = std.fmt.allocPrint(a, fmt, args) catch return;
+    defer a.free(text);
+    writeOut(io, text);
 }
 
 pub fn main(init: std.process.Init) u8 {
@@ -57,12 +65,25 @@ fn mainInner(init: std.process.Init) !u8 {
     var output: []const u8 = "";
     var dry_run = false;
     var platform_filter: ?detect.Platform = null;
+    var prune_browser = false;
+    var prune_days: i64 = browser_mod.default_prune_days;
     var action_args: std.ArrayList([]const u8) = .empty;
     for (positional.items) |arg| {
         if (std.mem.eql(u8, arg, "--dry") or std.mem.eql(u8, arg, "--dry-run")) {
             dry_run = true;
         } else if (std.mem.eql(u8, arg, "--no-dry")) {
             dry_run = false;
+        } else if (std.mem.eql(u8, arg, "--prune-browser")) {
+            prune_browser = true;
+        } else if (std.mem.eql(u8, arg, "--no-prune-browser")) {
+            prune_browser = false;
+        } else if (std.mem.startsWith(u8, arg, "--prune-browser-days=")) {
+            const value = arg["--prune-browser-days=".len..];
+            prune_days = std.fmt.parseInt(i64, value, 10) catch 0;
+            if (prune_days <= 0) {
+                writeOut(io, try help.withError(a, try std.fmt.allocPrint(a, "invalid --prune-browser-days value: {s}", .{value})));
+                return 2;
+            }
         } else if (std.mem.startsWith(u8, arg, "--output=")) {
             output = arg["--output=".len..];
         } else if (std.mem.startsWith(u8, arg, "--platform=")) {
@@ -80,7 +101,7 @@ fn mainInner(init: std.process.Init) !u8 {
     }
     const argv = action_args.items;
     if (argv.len == 0) {
-        writeOut(io, try help.withError(a, "missing action: use `import`, `export`, `verify`, or `list`"));
+        writeOut(io, try help.withError(a, "missing action: use `import`, `export`, `verify`, `list`, or `browser`"));
         return 2;
     }
     const home = platform_mod.homeDir(env) orelse {
@@ -103,6 +124,30 @@ fn mainInner(init: std.process.Init) !u8 {
             return 2;
         }
         return try import_mod.runVerify(a, io, output);
+    } else if (std.mem.eql(u8, action, "browser")) {
+        if (argv.len > 1) {
+            writeOut(io, try help.withError(a, "browser takes no positional arguments"));
+            return 2;
+        }
+        const profiles = try browser_mod.discover(a, io, home);
+        writeFmtOut(io, "browser profiles: {d}\n", .{profiles.len});
+        if (profiles.len == 0) {
+            writeErr(io, "no supported browser profiles found on this machine\n");
+            return 0;
+        }
+        const rc_arch = try browser_mod.archiveProfiles(a, io, output, profiles, dry_run);
+        if (dry_run) {
+            if (prune_browser) _ = try browser_mod.pruneProfiles(a, io, profiles, prune_days, true);
+            return rc_arch;
+        }
+        const rc_exp = try export_mod.runExport(a, io, output, null);
+        if (prune_browser) {
+            const rc_prune = try browser_mod.pruneProfiles(a, io, profiles, prune_days, false);
+            if (rc_prune != 0) return rc_prune;
+        } else {
+            writeFmtOut(io, "browser prune is off: pass --prune-browser to remove live browser history and reading-list items older than {d} days (bookmarks are never pruned)\n", .{prune_days});
+        }
+        return if (rc_arch == 0 and rc_exp == 0) 0 else 1;
     } else if (std.mem.eql(u8, action, "list")) {
         if (argv.len > 1) {
             writeOut(io, try help.withError(a, "list takes no positional arguments"));

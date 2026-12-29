@@ -12,4 +12,5 @@ test {
     _ = @import("lib/fsops.zig");
     _ = @import("lib/detect.zig");
     _ = @import("lib/export.zig");
+    _ = @import("lib/browser.zig");
 }

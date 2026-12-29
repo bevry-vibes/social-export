@@ -7,6 +7,7 @@
 // All software distributed under the RPL is provided strictly on an "AS IS" basis, WITHOUT WARRANTY OF ANY KIND. See LICENSE.md (RPL-1.5).
 
 const std = @import("std");
+const browser_mod = @import("browser.zig");
 const csv = @import("csv.zig");
 const detect = @import("detect.zig");
 const fsops = @import("fsops.zig");
@@ -1240,6 +1241,224 @@ fn processGeneric(run: *Run, output: []const u8, units: []const ManifestUnit, ki
     }
 }
 
+// =====================================
+// BROWSER
+
+const BrowserTimeKind = enum { webkit_micros, unix_micros, mac_seconds };
+
+fn browserSources(a: std.mem.Allocator, label: []const u8) ![]const []const u8 {
+    const out = try a.alloc([]const u8, 1);
+    out[0] = label;
+    return out;
+}
+
+fn browserAdd(run: *Run, unit_name: []const u8, kind: []const u8, url: []const u8, title: []const u8, time: []const u8) !void {
+    try run.add(.{
+        .platform = run.platform.name(),
+        .@"export" = unit_name,
+        .kind = kind,
+        .id = url,
+        .time = time,
+        .title = title,
+        .url = url,
+        .sources = try browserSources(run.a, unit_name),
+    });
+}
+
+fn browserRows(run: *Run, unit_name: []const u8, val: std.json.Value, kind: []const u8, time_field: []const u8, time_kind: BrowserTimeKind) !u64 {
+    if (val != .array) return 0;
+    var n: u64 = 0;
+    for (val.array.items) |it| {
+        if (it != .object) continue;
+        const o = it.object;
+        const url = jsonStr(o, "url") orelse continue;
+        const title = jsonStr(o, "title") orelse "";
+        var t: []const u8 = "";
+        if (o.get(time_field)) |tv| {
+            switch (time_kind) {
+                .webkit_micros => {
+                    if (browser_mod.rawToI64(tv)) |raw| t = try browser_mod.webkitMicrosToIso(run.a, raw);
+                },
+                .unix_micros => {
+                    if (browser_mod.rawToI64(tv)) |raw| t = try browser_mod.unixMicrosToIso(run.a, raw);
+                },
+                .mac_seconds => {
+                    if (browser_mod.rawToF64(tv)) |raw| t = try browser_mod.macSecondsToIso(run.a, raw);
+                },
+            }
+        }
+        try browserAdd(run, unit_name, kind, url, title, t);
+        n += 1;
+    }
+    return n;
+}
+
+fn browserWalkChromiumBookmarks(run: *Run, unit_name: []const u8, node: std.json.Value, kind: []const u8) !u64 {
+    if (node != .object) return 0;
+    const o = node.object;
+    var n: u64 = 0;
+    if (o.get("type")) |tv| {
+        if (tv == .string and std.mem.eql(u8, tv.string, "url")) {
+            const url = jsonStr(o, "url") orelse "";
+            if (url.len > 0) {
+                const title = jsonStr(o, "name") orelse "";
+                var t: []const u8 = "";
+                if (o.get("date_added")) |dv| {
+                    if (browser_mod.rawToI64(dv)) |raw| t = try browser_mod.webkitMicrosToIso(run.a, raw);
+                }
+                try browserAdd(run, unit_name, kind, url, title, t);
+                n += 1;
+            }
+        }
+    }
+    if (o.get("children")) |ch| {
+        if (ch == .array) {
+            for (ch.array.items) |c| n += try browserWalkChromiumBookmarks(run, unit_name, c, kind);
+        }
+    }
+    return n;
+}
+
+fn browserSafariLeaf(run: *Run, unit_name: []const u8, node: std.json.Value, kind: []const u8) !bool {
+    if (node != .object) return false;
+    const o = node.object;
+    const url = jsonStr(o, "URLString") orelse return false;
+    if (url.len == 0) return false;
+    var title: []const u8 = "";
+    if (o.get("URIDictionary")) |ud| {
+        if (ud == .object) title = jsonStr(ud.object, "title") orelse "";
+    }
+    var t: []const u8 = "";
+    if (o.get("ReadingList")) |rl| {
+        if (rl == .object) {
+            if (rl.object.get("DateAdded")) |dv| {
+                if (browser_mod.rawToF64(dv)) |raw| t = try browser_mod.macSecondsToIso(run.a, raw);
+            }
+        }
+    }
+    try browserAdd(run, unit_name, kind, url, title, t);
+    return true;
+}
+
+fn browserWalkSafari(run: *Run, unit_name: []const u8, node: std.json.Value, kind: []const u8) !u64 {
+    if (node != .object) return 0;
+    if (try browserSafariLeaf(run, unit_name, node, kind)) return 1;
+    var n: u64 = 0;
+    const o = node.object;
+    if (o.get("Children")) |ch| {
+        if (ch == .array) {
+            for (ch.array.items) |c| n += try browserWalkSafari(run, unit_name, c, kind);
+        }
+    }
+    return n;
+}
+
+fn processBrowser(run: *Run, output: []const u8, units: []const ManifestUnit) !void {
+    for (units) |unit| {
+        const base = try std.fs.path.join(run.a, &.{ output, unit.path });
+        // Chromium-family: History database and Bookmarks JSON.
+        const chist = try std.fs.path.join(run.a, &.{ base, "History" });
+        if (fsops.exists(run.io, chist)) {
+            const sql = "SELECT url, title, last_visit_time FROM urls ORDER BY last_visit_time";
+            if (try browser_mod.sqliteJson(run.a, run.io, chist, sql)) |val| {
+                const n = try browserRows(run, unit.name, val, "history", "last_visit_time", .webkit_micros);
+                try run.noteExport(unit.name, "chromium_history", n, "history urls");
+            } else {
+                try run.errors.append(run.a, try std.fmt.allocPrint(run.a, "{s}: History query failed", .{unit.name}));
+            }
+        }
+        const cmarks = try std.fs.path.join(run.a, &.{ base, "Bookmarks" });
+        if (fsops.exists(run.io, cmarks)) {
+            const bytes = fsops.readFile(run.a, run.io, cmarks, 32 * 1024 * 1024) catch "";
+            var cparsed: ?std.json.Value = null;
+            if (bytes.len > 0) cparsed = parseJson(run.a, bytes);
+            if (cparsed) |val| {
+                var n: u64 = 0;
+                if (val == .object) {
+                    if (val.object.get("roots")) |roots| {
+                        if (roots == .object) {
+                            var rit = roots.object.iterator();
+                            while (rit.next()) |entry| {
+                                if (std.mem.eql(u8, entry.key_ptr.*, "trash")) continue;
+                                n += try browserWalkChromiumBookmarks(run, unit.name, entry.value_ptr.*, "bookmark");
+                            }
+                        }
+                    }
+                }
+                try run.noteExport(unit.name, "chromium_bookmarks", n, "bookmarks");
+            } else {
+                try run.errors.append(run.a, try std.fmt.allocPrint(run.a, "{s}: Bookmarks parse failed", .{unit.name}));
+            }
+        }
+        // Firefox-family: places.sqlite holds history, bookmarks and the Reading List folder.
+        const places = try std.fs.path.join(run.a, &.{ base, "places.sqlite" });
+        if (fsops.exists(run.io, places)) {
+            if (try browser_mod.sqliteJson(run.a, run.io, places, "SELECT url, title, last_visit_date FROM moz_places WHERE last_visit_date IS NOT NULL ORDER BY last_visit_date")) |val| {
+                const n = try browserRows(run, unit.name, val, "history", "last_visit_date", .unix_micros);
+                try run.noteExport(unit.name, "firefox_places", n, "history places");
+            } else {
+                try run.errors.append(run.a, try std.fmt.allocPrint(run.a, "{s}: places history query failed", .{unit.name}));
+            }
+            if (try browser_mod.sqliteJson(run.a, run.io, places, "SELECT b.title AS title, p.url AS url, b.dateAdded AS dateAdded FROM moz_bookmarks b JOIN moz_places p ON p.id = b.fk WHERE b.type = 1 AND b.parent NOT IN (SELECT id FROM moz_bookmarks WHERE guid = 'readinglist')")) |val| {
+                const n = try browserRows(run, unit.name, val, "bookmark", "dateAdded", .unix_micros);
+                try run.noteExport(unit.name, "firefox_bookmarks", n, "bookmarks");
+            } else {
+                try run.errors.append(run.a, try std.fmt.allocPrint(run.a, "{s}: places bookmarks query failed", .{unit.name}));
+            }
+            if (try browser_mod.sqliteJson(run.a, run.io, places, "SELECT b.title AS title, p.url AS url, b.dateAdded AS dateAdded FROM moz_bookmarks b JOIN moz_places p ON p.id = b.fk WHERE b.type = 1 AND b.parent IN (SELECT id FROM moz_bookmarks WHERE guid = 'readinglist')")) |val| {
+                const n = try browserRows(run, unit.name, val, "reading_list", "dateAdded", .unix_micros);
+                if (n > 0) try run.noteExport(unit.name, "firefox_reading_list", n, "reading list");
+            } else {
+                try run.errors.append(run.a, try std.fmt.allocPrint(run.a, "{s}: places reading list query failed", .{unit.name}));
+            }
+        }
+        // Safari: History.db and the JSON conversion of Bookmarks.plist.
+        const shist = try std.fs.path.join(run.a, &.{ base, "History.db" });
+        if (fsops.exists(run.io, shist)) {
+            const sql = "SELECT i.url AS url, COALESCE(MAX(v.title), '') AS title, MAX(v.visit_time) AS visit_time FROM history_visits v JOIN history_items i ON i.id = v.history_item GROUP BY i.url";
+            if (try browser_mod.sqliteJson(run.a, run.io, shist, sql)) |val| {
+                const n = try browserRows(run, unit.name, val, "history", "visit_time", .mac_seconds);
+                try run.noteExport(unit.name, "safari_history", n, "history urls");
+            } else {
+                try run.errors.append(run.a, try std.fmt.allocPrint(run.a, "{s}: History.db query failed", .{unit.name}));
+            }
+        }
+        const smarks = try std.fs.path.join(run.a, &.{ base, "Bookmarks.xml" });
+        if (fsops.exists(run.io, smarks)) {
+            const bytes = fsops.readFile(run.a, run.io, smarks, 512 * 1024 * 1024) catch "";
+            var parsed: ?std.json.Value = null;
+            if (bytes.len > 0) parsed = try browser_mod.parsePlistXml(run.a, bytes);
+            if (parsed) |val| {
+                var nb: u64 = 0;
+                var nr: u64 = 0;
+                if (val == .object) {
+                    if (val.object.get("Children")) |kids| {
+                        if (kids == .array) {
+                            for (kids.array.items) |kid| {
+                                var is_rl = false;
+                                if (kid == .object) {
+                                    if (jsonStr(kid.object, "Title")) |t| {
+                                        if (std.mem.eql(u8, t, "com.apple.ReadingList")) is_rl = true;
+                                    }
+                                }
+                                if (is_rl) {
+                                    nr += try browserWalkSafari(run, unit.name, kid, "reading_list");
+                                } else {
+                                    nb += try browserWalkSafari(run, unit.name, kid, "bookmark");
+                                }
+                            }
+                        }
+                    }
+                }
+                try run.noteExport(unit.name, "safari_bookmarks", nb, "bookmarks");
+                if (nr > 0) try run.noteExport(unit.name, "safari_reading_list", nr, "reading list");
+            } else {
+                try run.errors.append(run.a, try std.fmt.allocPrint(run.a, "{s}: Bookmarks.xml parse failed", .{unit.name}));
+            }
+        }
+    }
+}
+
 fn processUnits(run: *Run, output: []const u8, units: []const ManifestUnit) !void {
     switch (run.platform) {
         .twitter => try processTwitter(run, output, units),
@@ -1257,6 +1476,7 @@ fn processUnits(run: *Run, output: []const u8, units: []const ManifestUnit) !voi
         .delicious => try processGeneric(run, output, units, "delicious_export"),
         .piktochart => try processGeneric(run, output, units, "piktochart_archive"),
         .wire => try processGeneric(run, output, units, "wire_backup"),
+        .browser => try processBrowser(run, output, units),
     }
 }
 

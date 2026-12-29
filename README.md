@@ -37,7 +37,19 @@ Build the normalized export:
 
 `list` prints the manifest units and duplicate entries as JSONL.
 
+Archive local browser profiles (macOS) and build browser records:
+
+`sh
+./zig-out/bin/social-export browser
+./zig-out/bin/social-export browser --dry
+./zig-out/bin/social-export browser --prune-browser
+`
+
+`browser` snapshots each Safari, Chrome, Brave, Vivaldi, Edge, Firefox, Waterfox, and Tor Browser profile's history database and bookmarks into `~/Social/archives/browser/<browser>/<profile>/`, keeps one `browser` manifest unit per profile, and exports `~/Social/browser/` records of kind `history`, `bookmark`, and `reading_list`. With `--prune-browser`, after a successful archive and export it deletes live browser history and reading-list entries older than 30 days (`--prune-browser-days=<n>` changes the threshold). Bookmarks are never pruned. Safari's reading list is stored inside `Bookmarks.plist` beside the bookmarks and is archived but not pruned. Close a browser before pruning it; a locked database is reported and skipped.
+
+
 ## supported platforms
+- Browsers (macOS): Safari, Chrome, Brave, Vivaldi, Edge, Firefox, Waterfox, and Tor Browser profiles. History, bookmarks, and reading lists export as `history`, `bookmark`, and `reading_list` records; `--prune-browser` prunes live history and reading-list entries older than 30 days and never prunes bookmarks.
 
 - Twitter and X: YTD tweet files, Grailbird monthly tweet files, supplementary archive files, and Jumbo privacy tweet folders. Tweets merge by id across snapshots; the newest snapshot determines whether a tweet is `live` or `deleted`.
 - Instagram: official data export zips, message threads, media metadata, profile data, and supplementary folder files.
