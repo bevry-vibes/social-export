@@ -69,6 +69,10 @@ Non-goals:
 - Each connection is fetched with `gh api graphql --paginate --slurp` and saved as raw GraphQL nodes in `archives/github/<login>/`: `profile.json`, `gists.json`, `gist_comments.json`, `issues.json`, `issue_comments.json`, `discussions.json`, `discussion_comments.json`, and `stars.json` (starred repository edges with `starredAt`). The directory is one `github` manifest unit named `<login>`.
 - `export` emits `gist`, `gist_comment`, `issue`, `issue_comment`, `discussion`, `discussion_comment`, and `star` records. A `star` record uses the starred time, repository `nameWithOwner` as title, repository description as text, and repository URL. Gists export only when every file has a Markdown or text extension (`.md`, `.markdown`, `.mdown`, `.mkd`, `.mdx`, `.txt`, `.text`); gists containing code files remain in the snapshot but are skipped from records. Multi-file text gists join file texts with a blank line.
 
+## x list and bookmark rules
+
+Live X captures arrive as JSON snapshot files produced outside this tool by a logged-in browser sweep (the browser session is the only reliable source while the X API is metered). `social-export x` validates the snapshot, copies it to `archives/x/<unit>/snapshot.json`, hashes the unit into the manifest, replaces the previous snapshot for that stream (`list-<name>` or `bookmarks-<account>`), and `export` writes `x/records.jsonl` with kinds `list_tweet` and `bookmark`. The tool does not automate a browser; keeping capture and archive/export separate leaves the archive deterministic and lets other projects read the same database.
+
 ## storage note
 
 On this machine the boot volume has limited free space while the unique archives exceed 100 GiB. `~/Social` is a symbolic link to `/Volumes/Faro/Social`. The tool does not create the link itself; it writes through the link. On a normal machine `~/Social` is a plain directory.

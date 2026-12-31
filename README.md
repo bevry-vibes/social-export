@@ -57,7 +57,31 @@ Archive the signed-in user's GitHub content and build GitHub records:
 `github` uses the authenticated GitHub CLI (`gh`) to snapshot all gists, issues, discussions, authored comments, and starred repositories of the signed-in user into `~/Social/archives/github/<login>/` as one `github` manifest unit, then exports `~/Social/github/` records of kind `gist`, `gist_comment`, `issue`, `issue_comment`, `discussion`, `discussion_comment`, and `star`. Only content authored by the signed-in user is archived; threads and comments by other people are not indexed. Gists containing only Markdown or text files (`.md`, `.markdown`, `.mdown`, `.mkd`, `.mdx`, `.txt`, `.text`) export as `gist` records; gists that contain code files are skipped from export but remain in the archive snapshot.
 
 
+## X list and bookmark snapshots
+
+```sh
+./zig-out/bin/social-export x /path/to/list.json /path/to/bookmarks.json
+```
+
+The `x` action imports browser-captured X list and bookmark snapshots into `~/Social/archives/x/<unit>/snapshot.json`, updates the manifest hash, and exports `~/Social/x/` records of kind `list_tweet` and `bookmark`. A snapshot is JSON:
+
+```json
+{
+  "schema": "social-export/x/1",
+  "kind": "list",
+  "name": "democratic-ai",
+  "list_id": "2084302656580034676",
+  "account": "balupton",
+  "fetched_at": "2026-12-31T00:00:00Z",
+  "source": "https://x.com/search?q=list%3A...",
+  "items": [{"id": "...", "handle": "...", "href": "/handle/status/...", "text": "..."}]
+}
+```
+
+List units are named `list-<name>` and bookmark units `bookmarks-<account>`; repeating the capture replaces that stream's latest archived snapshot. The browser capture stays outside the tool: social-export only ingests the JSON, hashes and archives it, and exports normalized records.
+
 ## supported platforms
+- X: live list and bookmark snapshots imported from JSON files produced by a logged-in browser sweep (`social-export x`). Records are `list_tweet` or `bookmark`.
 - GitHub: the signed-in user's gists, issues, discussions, authored gist, issue, and discussion comments, and starred repositories, archived through the authenticated GitHub CLI. Markdown/text-only gists export as records; gists containing code files are archived but skipped from export. Stars export as `star` records with the repository name, description, and starred time.
 - Browsers (macOS): Safari, Chrome, Brave, Vivaldi, Edge, Firefox, Waterfox, and Tor Browser profiles. History, bookmarks, and reading lists export as `history`, `bookmark`, and `reading_list` records; `--prune-browser` prunes live history and reading-list entries older than 30 days and never prunes bookmarks.
 

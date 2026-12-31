@@ -1717,6 +1717,94 @@ fn processGithub(run: *Run, output: []const u8, units: []const ManifestUnit) !vo
     }
 }
 
+// =====================================
+// X (live list and bookmark snapshots)
+
+fn processX(run: *Run, output: []const u8, units: []const ManifestUnit) !void {
+    const a = run.a;
+    const io = run.io;
+    const Entry = struct {
+        export_label: []const u8,
+        kind: []const u8,
+        id: []const u8,
+        handle: []const u8,
+        href: []const u8,
+        text: []const u8,
+        time: []const u8,
+        sources: std.ArrayList([]const u8),
+    };
+    var map = std.StringHashMap(usize).init(a);
+    var list: std.ArrayList(Entry) = .empty;
+    for (units) |unit| {
+        if (!std.mem.eql(u8, unit.platform, "x")) continue;
+        const path = try std.fs.path.join(a, &.{ output, unit.path, "snapshot.json" });
+        const bytes = fsops.readFile(a, io, path, 64 * 1024 * 1024) catch |err| {
+            try run.errors.append(a, try std.fmt.allocPrint(a, "x snapshot {s}: {s}", .{ unit.name, @errorName(err) }));
+            continue;
+        };
+        const value = parseJson(a, bytes) orelse continue;
+        if (value != .object) continue;
+        const snap_kind = jsonStr(value.object, "kind") orelse continue;
+        const record_kind: []const u8 = if (std.mem.eql(u8, snap_kind, "list"))
+            "list_tweet"
+        else if (std.mem.eql(u8, snap_kind, "bookmarks"))
+            "bookmark"
+        else
+            continue;
+        const items_value = value.object.get("items") orelse continue;
+        if (items_value != .array) continue;
+        var parsed_here: u64 = 0;
+        for (items_value.array.items) |item| {
+            if (item != .object) continue;
+            const id = jsonScalar(a, item.object, "id") orelse continue;
+            if (id.len == 0) continue;
+            const handle = jsonStr(item.object, "handle") orelse "";
+            const href = jsonStr(item.object, "href") orelse "";
+            const text = jsonStr(item.object, "text") orelse "";
+            const time = jsonScalar(a, item.object, "time") orelse "";
+            const key = try std.fmt.allocPrint(a, "{s}:{s}", .{ record_kind, id });
+            if (map.get(key)) |idx| {
+                if (!sourceListContains(list.items[idx].sources.items, unit.name)) try list.items[idx].sources.append(a, unit.name);
+                continue;
+            }
+            var sources: std.ArrayList([]const u8) = .empty;
+            try sources.append(a, unit.name);
+            try map.put(key, list.items.len);
+            try list.append(a, .{
+                .export_label = unit.name,
+                .kind = record_kind,
+                .id = id,
+                .handle = handle,
+                .href = href,
+                .text = text,
+                .time = time,
+                .sources = sources,
+            });
+            parsed_here += 1;
+        }
+        try run.noteExport(unit.name, snap_kind, parsed_here, "x snapshot");
+    }
+    for (list.items) |entry| {
+        const url = if (std.mem.startsWith(u8, entry.href, "http"))
+            entry.href
+        else if (entry.href.len > 0)
+            try std.fmt.allocPrint(a, "https://x.com{s}", .{entry.href})
+        else
+            try std.fmt.allocPrint(a, "https://x.com/{s}/status/{s}", .{ entry.handle, entry.id });
+        try run.add(.{
+            .platform = "",
+            .@"export" = entry.export_label,
+            .kind = entry.kind,
+            .id = entry.id,
+            .time = entry.time,
+            .title = entry.handle,
+            .text = entry.text,
+            .url = url,
+            .sources = entry.sources.items,
+        });
+    }
+}
+
 fn processUnits(run: *Run, output: []const u8, units: []const ManifestUnit) !void {
     switch (run.platform) {
         .twitter => try processTwitter(run, output, units),
@@ -1736,6 +1824,7 @@ fn processUnits(run: *Run, output: []const u8, units: []const ManifestUnit) !voi
         .wire => try processGeneric(run, output, units, "wire_backup"),
         .browser => try processBrowser(run, output, units),
         .github => try processGithub(run, output, units),
+        .x => try processX(run, output, units),
     }
 }
 

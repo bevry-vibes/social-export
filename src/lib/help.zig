@@ -14,7 +14,7 @@ pub const usage =
     \\
     \\USAGE:
     \\`social-export <action> [...arguments] [...options]`
-    \\An action is required: `import`, `export`, `verify`, `list`, `browser`, or `github`.
+    \\An action is required: `import`, `export`, `verify`, `list`, `browser`, `github`, or `x`.
     \\
     \\OPTIONS:
     \\--help | -h | help
@@ -61,6 +61,13 @@ pub const usage =
     \\    `issue_comment`, `discussion`, `discussion_comment`, and `star`. Only content
     \\    authored by the signed-in user is archived. Gists that contain only Markdown/text
     \\    files export as `gist` records; gists with code files are skipped.
+    \\& x <snapshot.json> [...]
+    \\    Import X list and bookmark snapshot JSON files into `<output>/archives/x/<unit>/snapshot.json`
+    \\    and export `<output>/x/` records: `list_tweet` and `bookmark`. Each file carries
+    \\    `kind` (`list` or `bookmarks`), `name` or `list` for lists, optional `account`, `list_id`,
+    \\    `fetched_at`, and `items` objects with `id`, `handle`, `href`, and `text`. The capture is
+    \\    produced outside this tool (a logged-in browser sweep); social-export owns the archive copy,
+    \\    manifest hash, per-stream latest replacement, and export.
     \\
     \\EXIT STATUSES:
     \\[0]  success

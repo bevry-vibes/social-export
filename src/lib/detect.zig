@@ -28,6 +28,7 @@ pub const Platform = enum {
     wire,
     browser,
     github,
+    x,
 
     pub fn name(self: Platform) []const u8 {
         return switch (self) {
